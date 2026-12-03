@@ -25,3 +25,5 @@ __pycache__/
 
 *example*/
 *demo*/
+# The live demo branch tracks its demo/ directory.
+!/demo/
