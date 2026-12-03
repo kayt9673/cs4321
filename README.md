@@ -21,7 +21,7 @@ row operations. Data is stored locally as CSV; no database server is required.
 | Vector indexes | Create, list, and drop indexes; persisted definitions and automatic rebuilding after writes |
 | Joins | Two-table inner joins on INTEGER or TEXT equality, or on cosine distance |
 | SQL (optional) | A Hyrise-parsed subset: SELECT with WHERE/LIMIT/OFFSET, top-k `ORDER BY` a distance, one INNER JOIN, CREATE TABLE, INSERT, DROP TABLE |
-| Tools | CLI, C++ demo, synthetic database generator, query benchmarks, CTest suite, and a local web demo |
+| Tools | CLI, C++ demo, synthetic database generator, query benchmarks, and CTest suite |
 
 Tables can contain multiple vector columns with different dimensions. Rows are
 validated against their schemas. A user-defined column named `id` is independent
@@ -54,7 +54,7 @@ Hyrise SQL parser on the first configure and needs Git, Bison >= 3.0, and Flex >
 | `vrdb_demo` | Standalone C++ API example |
 | `vrdb_query_benchmark` | Sequential versus parallel scan benchmark |
 | `vrdb_hnsw_benchmark` | Exact versus HNSW top-k benchmark |
-| `vrdb_sql`, `vrdb_sql_trace` | Optional SQL frontend and its JSON trace tool, built with `-DVRDB_ENABLE_SQL=ON` |
+| `vrdb_sql` | Optional SQL frontend, built with `-DVRDB_ENABLE_SQL=ON` |
 
 ## CLI quick start
 
@@ -196,11 +196,13 @@ Equality compares two INTEGER or two TEXT columns. `CosineWithin` requires vecto
 columns of equal dimension and reports each matched pair's distance. NULL keys
 never match. The join is a nested loop and does not use vector indexes.
 
-## Optional SQL frontend and web demo
+## Optional SQL frontend
 
-`SqlFrontend` parses one statement with Hyrise, translates the supported subset
-into the existing API inputs, and calls `DatabaseManager`. The core library does
-not depend on Hyrise. `VECTOR(n)` is a small grammar patch, not text substitution.
+`SqlFrontend::execute` parses one statement with Hyrise, translates the supported
+subset into the existing API inputs, and calls `DatabaseManager`. `translate`
+returns those inputs as an `SqlPlan` without running them, and `run` executes a
+plan. The core library does not depend on Hyrise. `VECTOR(n)` is a small grammar
+patch, not text substitution.
 
 ```sh
 ./build/vrdb_cli ./sql_demo sql 'CREATE TABLE fruits (name TEXT, price INTEGER, taste VECTOR(2));'
@@ -226,20 +228,6 @@ Everything else, such as OR, ORDER BY anything but a distance, aggregates like
 COUNT, GROUP BY, subqueries, UPDATE, DELETE, and CREATE INDEX, is rejected before
 any mutation. Vector indexes are created through the C++ API. Keywords
 are case-insensitive; double-quote keyword identifiers such as `"year"`.
-
-The web demo shows one statement end to end: the stored tables on the left, and
-on the right the Hyrise syntax tree, what our adapter builds from each branch,
-the `DatabaseManager` calls with their real arguments, and the result. Per-row checks are recomputed by
-rerunning each predicate as its own `select`.
-
-```sh
-python3 tools/sql_lab.py --trace ./build/vrdb_sql_trace --database ./data/sql_lab
-```
-
-Open http://127.0.0.1:8080 and click **Load sample data** to create the small
-`fruits` and `people` tables from `web/sql/sample.sql`; taste vectors are
-`[sweet, sour]`. **Reset sample data** rebuilds only those two tables. The server listens only on
-loopback and handles one request at a time; it is a local demo tool.
 
 ## Storage and architecture
 

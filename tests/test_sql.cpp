@@ -39,13 +39,6 @@ void equal(const vrdb::QueryResult& left, const vrdb::QueryResult& right) {
         check(left.rows[index].cells() == right.rows[index].cells(), "Row values differ");
 }
 
-bool hasVectorNode(const vrdb::SqlAstNode& node) {
-    if (node.extension && node.detail == "VECTOR(3)") return true;
-    for (const auto& child : node.children)
-        if (hasVectorNode(child)) return true;
-    return false;
-}
-
 } // namespace
 
 int main(int argc, char** argv) {
@@ -58,13 +51,11 @@ int main(int argc, char** argv) {
         {
             DatabaseManager db{path};
             SqlFrontend sql{db};
-            SqlTrace trace;
-            sql.execute("CREATE TABLE documents (id INTEGER NOT NULL, rating INTEGER, title TEXT, "
-                        "embedding VECTOR(3));",
-                        &trace);
-            check(hasVectorNode(trace.ast), "VECTOR must be represented directly in the parser AST");
-            check(trace.stage == SqlStage::COMPLETE && trace.apiCalls.size() == 1,
-                  "Missing CREATE execution trace");
+            const auto create{sql.translate("CREATE TABLE documents (id INTEGER NOT NULL, rating "
+                                            "INTEGER, title TEXT, embedding VECTOR(3));")};
+            check(std::holds_alternative<SqlCreateTable>(create) && !db.hasTable("documents"),
+                  "Translation alone must not create the table");
+            sql.run(create);
             check(db.getSchema("documents").column("embedding").vectorDimension == 3,
                   "Vector dimension was lost");
             check(!db.getSchema("documents").column("id").nullable, "NOT NULL was lost");
@@ -87,20 +78,16 @@ int main(int argc, char** argv) {
                 vectorDistanceLessThan("embedding", {1, 0, 0}, 0.2)};
             query.offset = 1;
             query.limit = 10;
-            const auto result{
-                sql.execute("SELECT title, id FROM documents WHERE (rating >= 7 AND title <> 'Draft') "
-                            "AND L2_DISTANCE(embedding, '[1,0,0]') < 0.2 LIMIT 10 OFFSET 1",
-                            &trace)};
+            const auto plan{
+                sql.translate("SELECT title, id FROM documents WHERE (rating >= 7 AND title <> 'Draft') "
+                              "AND L2_DISTANCE(embedding, '[1,0,0]') < 0.2 LIMIT 10 OFFSET 1")};
+            const auto* translated{std::get_if<Query>(&plan)};
+            check(translated && translated->predicates.size() == 3,
+                  "AND conditions must become three ordered predicates");
+            const auto result{sql.run(plan)};
             equal(std::get<QueryResult>(result), db.select(query));
             check(std::get<QueryResult>(result).rowIds == std::vector<RowId>{5},
                   "Pagination must follow filtering");
-            const auto* translated{trace.plan ? std::get_if<Query>(&*trace.plan) : nullptr};
-            check(translated && translated->predicates.size() == 3,
-                  "Translated query is absent from trace");
-            check(trace.apiCalls == std::vector<std::string>{"DatabaseManager::select(Query)"},
-                  "Trace must describe the actual public call");
-            check(trace.parseMs >= 0 && trace.translateMs >= 0 && trace.executeMs >= 0,
-                  "Invalid timings");
 
             auto select = [&](const std::string& statement) {
                 return std::get<QueryResult>(sql.execute(statement));
@@ -118,15 +105,21 @@ int main(int argc, char** argv) {
                   "Cosine predicate failed");
             check(select("SELECT * FROM documents LIMIT 0").rows.empty(), "LIMIT 0 failed");
 
-            NearestNeighborQuery nearest{"documents", "embedding", {1, 0, 0}, DistanceMetric::EUCLIDEAN, 2};
-            nearest.projection = {"title"};
-            const auto topK{std::get<NearestNeighborResult>(sql.execute(
-                "SELECT title FROM documents ORDER BY L2_DISTANCE(embedding, '[1,0,0]') LIMIT 2", &trace))};
+            NearestNeighborQuery nearest{.table = "documents",
+                                         .column = "embedding",
+                                         .referenceVector = {1, 0, 0},
+                                         .metric = DistanceMetric::EUCLIDEAN,
+                                         .k = 2,
+                                         .projection = {"title"},
+                                         .predicates = {}};
+            const auto topKPlan{
+                sql.translate("SELECT title FROM documents ORDER BY L2_DISTANCE(embedding, '[1,0,0]') LIMIT 2")};
+            check(std::holds_alternative<NearestNeighborQuery>(topKPlan),
+                  "ORDER BY a distance with LIMIT must become a NearestNeighborQuery");
+            const auto topK{std::get<NearestNeighborResult>(sql.run(topKPlan))};
             const auto direct{db.nearestNeighbors(nearest)};
             check(topK.result.rowIds == direct.result.rowIds && topK.distances == direct.distances,
                   "SQL top-k must match nearestNeighbors");
-            check(trace.apiCalls == std::vector<std::string>{"DatabaseManager::nearestNeighbors(NearestNeighborQuery)"},
-                  "Top-k must call nearestNeighbors");
             nearest.metric = DistanceMetric::COSINE;
             nearest.k = 5;
             nearest.predicates = {integerComparison("rating", ComparisonOperator::GREATER_THAN_OR_EQUAL, 9)};
@@ -167,7 +160,7 @@ int main(int argc, char** argv) {
                   "CREATE TABLE bad AS SELECT * FROM documents", "CREATE TABLE bad (v VECTOR(-1))",
                   "CREATE TABLE bad (v INT); DROP TABLE documents;", "CREATE TABLE bad (v INT) @",
                   "CREATE TABLE bad (v INT) 'unterminated"}) {
-                fails([&] { sql.execute(invalid, &trace); }, "");
+                fails([&] { sql.execute(invalid); }, "");
                 check(!db.hasTable("bad"), "Rejected CREATE mutated the database");
             }
             for (const auto* invalid :
@@ -185,7 +178,7 @@ int main(int argc, char** argv) {
                   "SELECT * FROM documents ORDER BY L2_DISTANCE(embedding, '[1,0,0]') LIMIT 2 OFFSET 1",
                   "SELECT * FROM documents ORDER BY L2_DISTANCE(embedding, '[1,0,0]'), id LIMIT 2",
                   "UPDATE documents SET title = 'x' WHERE id = 10"})
-                fails([&] { sql.execute(invalid, &trace); }, "");
+                fails([&] { sql.execute(invalid); }, "");
             check(db.rowCount("documents") == 5, "Unsupported SQL changed rows");
             fails(
                 [&] {

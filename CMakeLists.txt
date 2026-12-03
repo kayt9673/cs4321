@@ -51,12 +51,10 @@ target_link_libraries(vrdb_cli PRIVATE vrdb)
 option(VRDB_ENABLE_SQL "Build the optional Hyrise SQL frontend" OFF)
 if(VRDB_ENABLE_SQL)
     include(cmake/HyriseSqlParser.cmake)
-    add_library(vrdb_sql src/sql/frontend.cpp src/sql/translate.cpp src/sql/ast.cpp)
+    add_library(vrdb_sql src/sql/frontend.cpp src/sql/translate.cpp)
     target_link_libraries(vrdb_sql PUBLIC vrdb PRIVATE hyrise_sql_parser)
     target_link_libraries(vrdb_cli PRIVATE vrdb_sql)
     target_compile_definitions(vrdb_cli PRIVATE VRDB_ENABLE_SQL)
-    add_executable(vrdb_sql_trace tools/sql_trace.cpp)
-    target_link_libraries(vrdb_sql_trace PRIVATE vrdb_sql)
 endif()
 
 add_executable(vrdb_query_benchmark benchmarks/query_benchmark.cpp)
@@ -91,8 +89,7 @@ find_package(Python3 QUIET COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)
     if(VRDB_ENABLE_SQL)
         add_test(NAME sql_cli COMMAND ${Python3_EXECUTABLE}
-            ${PROJECT_SOURCE_DIR}/tests/test_sql_cli.py
-            $<TARGET_FILE:vrdb_cli> $<TARGET_FILE:vrdb_sql_trace>)
+            ${PROJECT_SOURCE_DIR}/tests/test_sql_cli.py $<TARGET_FILE:vrdb_cli>)
         set_tests_properties(sql_cli PROPERTIES TIMEOUT 60)
     endif()
     add_test(
