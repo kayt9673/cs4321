@@ -64,32 +64,16 @@ struct SqlJoinResult {
 
 using SqlResult = std::variant<QueryResult, NearestNeighborResult, SqlJoinResult, SqlCommandResult>;
 
-// An owned copy of the parser AST, so no Hyrise types escape this module.
-struct SqlAstNode {
-    std::string name;
-    std::string detail;
-    std::vector<SqlAstNode> children{};
-    bool extension{false}; // Produced by our VECTOR(n) grammar patch.
-};
-
-enum class SqlStage { PARSE, TRANSLATE, EXECUTE, COMPLETE };
-
-// What each stage produced. After a failure, `stage` names the stage that failed.
-struct SqlTrace {
-    SqlStage stage{SqlStage::PARSE};
-    SqlAstNode ast;
-    std::optional<SqlPlan> plan;
-    std::vector<std::string> apiCalls;
-    double parseMs{0};
-    double translateMs{0};
-    double executeMs{0};
-};
-
 class SqlFrontend {
 public:
     explicit SqlFrontend(DatabaseManager& database);
-    // Execute one supported statement. A supplied trace also survives failures.
-    SqlResult execute(std::string_view sql, SqlTrace* trace = nullptr);
+    // Parse and translate one statement, then run it.
+    SqlResult execute(std::string_view sql);
+    // Parse one statement and translate it into database API inputs without running it.
+    // Only INSERT reads the catalog, to type its literals.
+    SqlPlan translate(std::string_view sql);
+    // Make the public DatabaseManager calls a translated statement describes.
+    SqlResult run(const SqlPlan& plan);
 
 private:
     DatabaseManager& database_;

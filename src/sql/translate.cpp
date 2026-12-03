@@ -370,7 +370,7 @@ SqlDropTable translateDrop(const hsql::DropStatement& drop) {
 
 } // namespace
 
-SqlPlan translate(const hsql::SQLStatement& statement, const SchemaLookup& schemaOf) {
+SqlPlan translateStatement(const hsql::SQLStatement& statement, const SchemaLookup& schemaOf) {
     reject(statement.hints && !statement.hints->empty(), "query hints");
     switch (statement.type()) {
     case hsql::kStmtSelect:
