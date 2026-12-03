@@ -1,11 +1,9 @@
 #include "sql/frontend.hpp"
 
-#include "ast.hpp"
 #include "translate.hpp"
 #include "db/database_manager.hpp"
 #include "db/errors.hpp"
 
-#include <chrono>
 #include <type_traits>
 #include <utility>
 
@@ -13,15 +11,6 @@ namespace vrdb {
 namespace {
 
 constexpr std::size_t maxSqlBytes{65536};
-
-using Clock = std::chrono::steady_clock;
-
-// Record the scope's elapsed time, including when it exits by exception.
-struct Timer {
-    double& elapsedMs;
-    Clock::time_point start{Clock::now()};
-    ~Timer() { elapsedMs = std::chrono::duration<double, std::milli>(Clock::now() - start).count(); }
-};
 
 void parse(std::string_view sql, hsql::SQLParserResult& parsed) {
     if (sql.size() > maxSqlBytes || sql.find('\0') != std::string_view::npos)
@@ -34,10 +23,8 @@ void parse(std::string_view sql, hsql::SQLParserResult& parsed) {
     if (parsed.size() != 1) throw QueryError{"Exactly one SQL statement is required"};
 }
 
-SqlJoinResult executeJoin(DatabaseManager& database, const SqlJoin& join,
-                          std::vector<std::string>& calls) {
+SqlJoinResult runJoin(DatabaseManager& database, const SqlJoin& join) {
     const auto scan = [&](const std::string& table) {
-        calls.push_back("DatabaseManager::select(" + table + ")");
         Query query{};
         query.table = table;
         return database.select(query);
@@ -63,7 +50,6 @@ SqlJoinResult executeJoin(DatabaseManager& database, const SqlJoin& join,
         sources.push_back({fromLeft, *index});
     }
 
-    calls.push_back("innerJoin(left, right, condition)");
     const auto matches{innerJoin(left, right, join.condition)};
     result.rows.reserve(matches.size());
     for (const auto& match : matches) {
@@ -79,68 +65,43 @@ SqlJoinResult executeJoin(DatabaseManager& database, const SqlJoin& join,
     return result;
 }
 
-SqlResult executePlan(DatabaseManager& database, const SqlPlan& plan,
-                      std::vector<std::string>& calls) {
-    return std::visit(
-        [&](const auto& step) -> SqlResult {
-            using Step = std::decay_t<decltype(step)>;
-            if constexpr (std::is_same_v<Step, Query>) {
-                calls.push_back("DatabaseManager::select(Query)");
-                return database.select(step);
-            } else if constexpr (std::is_same_v<Step, NearestNeighborQuery>) {
-                calls.push_back("DatabaseManager::nearestNeighbors(NearestNeighborQuery)");
-                return database.nearestNeighbors(step);
-            } else if constexpr (std::is_same_v<Step, SqlJoin>) {
-                return executeJoin(database, step, calls);
-            } else if constexpr (std::is_same_v<Step, SqlCreateTable>) {
-                calls.push_back("DatabaseManager::createTable(" + step.table + ", Schema)");
-                database.createTable(step.table, step.schema);
-                return SqlCommandResult{"CREATE TABLE", step.table, std::nullopt};
-            } else if constexpr (std::is_same_v<Step, SqlInsert>) {
-                calls.push_back("DatabaseManager::insert(" + step.table + ", Row)");
-                return SqlCommandResult{"INSERT", step.table, database.insert(step.table, step.row)};
-            } else {
-                calls.push_back("DatabaseManager::dropTable(" + step.table + ")");
-                database.dropTable(step.table);
-                return SqlCommandResult{"DROP TABLE", step.table, std::nullopt};
-            }
-        },
-        plan);
-}
-
 } // namespace
 
 SqlFrontend::SqlFrontend(DatabaseManager& database) : database_{database} {}
 
-SqlResult SqlFrontend::execute(std::string_view sql, SqlTrace* suppliedTrace) {
-    SqlTrace local;
-    auto& trace{suppliedTrace ? *suppliedTrace : local};
-    trace = SqlTrace{};
+SqlResult SqlFrontend::execute(std::string_view sql) {
+    return run(translate(sql));
+}
 
+SqlPlan SqlFrontend::translate(std::string_view sql) {
     hsql::SQLParserResult parsed;
-    {
-        Timer timer{trace.parseMs};
-        parse(sql, parsed);
-        trace.ast = describeAst(*parsed.getStatement(0));
-    }
+    parse(sql, parsed);
+    return translateStatement(*parsed.getStatement(0), [this](const std::string& table) -> const Schema& {
+        return database_.getSchema(table);
+    });
+}
 
-    trace.stage = SqlStage::TRANSLATE;
-    {
-        Timer timer{trace.translateMs};
-        const auto schemaOf = [&](const std::string& table) -> const Schema& {
-            trace.apiCalls.push_back("DatabaseManager::getSchema(" + table + ")");
-            return database_.getSchema(table);
-        };
-        trace.plan = translate(*parsed.getStatement(0), schemaOf);
-    }
-
-    trace.stage = SqlStage::EXECUTE;
-    auto result{[&] {
-        Timer timer{trace.executeMs};
-        return executePlan(database_, *trace.plan, trace.apiCalls);
-    }()};
-    trace.stage = SqlStage::COMPLETE;
-    return result;
+SqlResult SqlFrontend::run(const SqlPlan& plan) {
+    return std::visit(
+        [&](const auto& step) -> SqlResult {
+            using Step = std::decay_t<decltype(step)>;
+            if constexpr (std::is_same_v<Step, Query>) {
+                return database_.select(step);
+            } else if constexpr (std::is_same_v<Step, NearestNeighborQuery>) {
+                return database_.nearestNeighbors(step);
+            } else if constexpr (std::is_same_v<Step, SqlJoin>) {
+                return runJoin(database_, step);
+            } else if constexpr (std::is_same_v<Step, SqlCreateTable>) {
+                database_.createTable(step.table, step.schema);
+                return SqlCommandResult{"CREATE TABLE", step.table, std::nullopt};
+            } else if constexpr (std::is_same_v<Step, SqlInsert>) {
+                return SqlCommandResult{"INSERT", step.table, database_.insert(step.table, step.row)};
+            } else {
+                database_.dropTable(step.table);
+                return SqlCommandResult{"DROP TABLE", step.table, std::nullopt};
+            }
+        },
+        plan);
 }
 
 } // namespace vrdb
