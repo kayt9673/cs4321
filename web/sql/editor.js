@@ -1,7 +1,7 @@
 // A plain textarea over a highlighted copy of its text. Both share one font,
 // padding, and wrapping rule, so the caret lines up with the colored tokens.
 
-export const keywords = new Set([
+const keywords = new Set([
   'SELECT', 'FROM', 'WHERE', 'AND', 'OR', 'NOT', 'IS', 'NULL', 'LIMIT', 'OFFSET', 'INNER',
   'JOIN', 'ON', 'AS', 'CREATE', 'TABLE', 'INSERT', 'INTO', 'VALUES', 'DROP', 'INTEGER', 'INT',
   'BIGINT', 'TEXT', 'ORDER', 'BY', 'GROUP', 'DISTINCT', 'LEFT', 'RIGHT', 'UPDATE', 'DELETE',

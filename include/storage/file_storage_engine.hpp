@@ -41,8 +41,6 @@ public:
     RowId appendRow(const std::string& tableName, const Schema& schema, const Row& row);
     bool updateRow(const std::string& tableName, const Schema& schema, RowId id, const Row& row);
     bool deleteRow(const std::string& tableName, const Schema& schema, RowId id);
-    // Check the table header and deserialize all stored rows.
-    std::vector<StoredRow> readRows(const std::string& tableName, const Schema& schema) const;
     // Open one sequential scan; the cursor keeps the CSV stream between batches.
     TableCursor openTableCursor(const std::string& tableName, const Schema& schema) const;
     // Delete the table storage file or report a failure.

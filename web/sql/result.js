@@ -20,7 +20,7 @@ function scanArguments(plan) {
 }
 
 // The DatabaseManager calls a plan makes, in order, written with their real arguments.
-export function databaseCalls(plan, columnsOf) {
+function databaseCalls(plan, columnsOf) {
   switch (plan.kind) {
     case 'query': {
       const args = [`table ${quoted(plan.table)}`, ...scanArguments(plan)];

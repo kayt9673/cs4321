@@ -84,7 +84,7 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(sql, str) or not sql.strip() or len(sql.encode()) > MAX_SQL_BYTES:
                 raise ValueError("Provide one SQL statement of at most 64 KiB")
             self.send_json(200, self.trace.execute(sql))
-        except (ValueError, UnicodeError) as error:
+        except ValueError as error:
             self.send_json(400, {"ok": False, "error": str(error)})
         except (OSError, RuntimeError, subprocess.TimeoutExpired) as error:
             self.send_json(500, {"ok": False, "error": str(error)})

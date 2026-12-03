@@ -1,6 +1,6 @@
 import { effectOf, renderDatabase } from './database.js';
 import { el, note } from './dom.js';
-import { attachEditor, keywords } from './editor.js';
+import { attachEditor } from './editor.js';
 import { examples, sampleTables } from './examples.js';
 import { renderDatabaseStep, renderResult } from './result.js';
 import { renderTree } from './tree.js';

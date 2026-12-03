@@ -2,7 +2,6 @@
 
 #include "types/row.hpp"
 #include "types/schema.hpp"
-#include "storage/page.hpp"
 
 #include <istream>
 #include <memory>
@@ -45,7 +44,6 @@ public:
 
     TableData readTable(std::istream& input, const std::string& tableName, const Schema& schema) const;
     void writeTable(std::ostream& output, const Schema& schema, const std::vector<StoredRow>& rows) const;
-    void writePage(std::ostream& output, const Page& page) const;
     void writeRow(std::ostream& output, const StoredRow& row) const;
 
     Schema readSchema(std::istream& input, const std::string& tableName) const;

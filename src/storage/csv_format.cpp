@@ -141,12 +141,6 @@ void CsvFormat::writeTable(std::ostream& output, const Schema& schema,
     }
 }
 
-void CsvFormat::writePage(std::ostream& output, const Page& page) const {
-    for (const auto& row : page.snapshot()) {
-        writeRow(output, row);
-    }
-}
-
 void CsvFormat::writeRow(std::ostream& output, const StoredRow& row) const {
     auto fields{serializeRowForCsv(row.row)};
     fields.insert(fields.begin(), serializeNullBitmap(row.row));

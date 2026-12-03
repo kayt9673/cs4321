@@ -70,7 +70,9 @@ endif()
 
 enable_testing()
 
-foreach(test_name vector_index nearest_neighbor hnsw_recall)
+foreach(test_name vector_index nearest_neighbor hnsw_recall null storage catalog
+                  csv_format database_ownership predicates join varied_tables distance
+                  schema cell row page)
     add_executable(test_${test_name} tests/test_${test_name}.cpp)
     target_link_libraries(test_${test_name} PRIVATE vrdb)
     add_test(NAME ${test_name} COMMAND test_${test_name})
@@ -82,10 +84,6 @@ if(VRDB_ENABLE_SQL)
     target_link_libraries(test_sql PRIVATE vrdb_sql)
     add_test(NAME sql COMMAND test_sql "${CMAKE_CURRENT_BINARY_DIR}/sql_test_database")
 endif()
-
-add_executable(test_null tests/test_null.cpp)
-target_link_libraries(test_null PRIVATE vrdb)
-add_test(NAME null COMMAND test_null)
 
 find_package(Python3 QUIET COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)
@@ -108,54 +106,6 @@ if(Python3_Interpreter_FOUND)
             $<TARGET_FILE:vrdb_cli>
     )
 endif()
-
-add_executable(test_storage tests/test_storage.cpp)
-target_link_libraries(test_storage PRIVATE vrdb)
-add_test(NAME storage COMMAND test_storage)
-
-add_executable(test_catalog tests/test_catalog.cpp)
-target_link_libraries(test_catalog PRIVATE vrdb)
-add_test(NAME catalog COMMAND test_catalog)
-
-add_executable(test_csv_format tests/test_csv_format.cpp)
-target_link_libraries(test_csv_format PRIVATE vrdb)
-add_test(NAME csv_format COMMAND test_csv_format)
-
-add_executable(test_database_ownership tests/test_database_ownership.cpp)
-target_link_libraries(test_database_ownership PRIVATE vrdb)
-add_test(NAME database_ownership COMMAND test_database_ownership)
-
-add_executable(test_predicates tests/test_predicates.cpp)
-target_link_libraries(test_predicates PRIVATE vrdb)
-add_test(NAME predicates COMMAND test_predicates)
-
-add_executable(test_join tests/test_join.cpp)
-target_link_libraries(test_join PRIVATE vrdb)
-add_test(NAME join COMMAND test_join)
-
-add_executable(test_varied_tables tests/test_varied_tables.cpp)
-target_link_libraries(test_varied_tables PRIVATE vrdb)
-add_test(NAME varied_tables COMMAND test_varied_tables)
-
-add_executable(test_distance tests/test_distance.cpp)
-target_link_libraries(test_distance PRIVATE vrdb)
-add_test(NAME distance COMMAND test_distance)
-
-add_executable(test_schema tests/test_schema.cpp)
-target_link_libraries(test_schema PRIVATE vrdb)
-add_test(NAME schema COMMAND test_schema)
-
-add_executable(test_cell tests/test_cell.cpp)
-target_link_libraries(test_cell PRIVATE vrdb)
-add_test(NAME cell COMMAND test_cell)
-
-add_executable(test_row tests/test_row.cpp)
-target_link_libraries(test_row PRIVATE vrdb)
-add_test(NAME row COMMAND test_row)
-
-add_executable(test_page tests/test_page.cpp)
-target_link_libraries(test_page PRIVATE vrdb)
-add_test(NAME page COMMAND test_page)
 
 add_test(
     NAME cli
