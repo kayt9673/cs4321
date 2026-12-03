@@ -129,19 +129,19 @@ bool QueryExecutor::evaluatePredicate(const Predicate& predicate, std::size_t co
             if (typedPredicate.op == NullOperator::IS_NOT_NULL) return !isNullCell(cell);
             throw QueryError{"unknown NULL predicate operator"};
         } else if constexpr (std::is_same_v<PredicateType, IntegerPredicate>) {
-            const auto* value{std::get_if<std::int64_t>(&row.cell(column))};
+            const auto* value{std::get_if<std::int64_t>(&cell)};
             if (!value) {
                 throw QueryError{"row cell is not an integer"};
             }
             return evaluateIntegerComparison(*value, typedPredicate.op, typedPredicate.value);
         } else if constexpr (std::is_same_v<PredicateType, TextPredicate>) {
-            const auto* value{std::get_if<std::string>(&row.cell(column))};
+            const auto* value{std::get_if<std::string>(&cell)};
             if (!value) {
                 throw QueryError{"row cell is not text"};
             }
             return evaluateTextComparison(*value, typedPredicate.op, typedPredicate.value);
         } else if constexpr (std::is_same_v<PredicateType, VectorPredicate>) {
-            const auto* value{std::get_if<std::vector<float>>(&row.cell(column))};
+            const auto* value{std::get_if<std::vector<float>>(&cell)};
             if (!value) {
                 throw QueryError{"row cell is not a vector"};
             }

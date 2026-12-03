@@ -5,6 +5,28 @@
 #include <utility>
 
 namespace vrdb {
+namespace {
+
+template <typename Value>
+bool evaluateComparison(const Value& left, ComparisonOperator op, const Value& right) {
+    switch (op) {
+        case ComparisonOperator::EQUAL:
+            return left == right;
+        case ComparisonOperator::NOT_EQUAL:
+            return left != right;
+        case ComparisonOperator::LESS_THAN:
+            return left < right;
+        case ComparisonOperator::LESS_THAN_OR_EQUAL:
+            return left <= right;
+        case ComparisonOperator::GREATER_THAN:
+            return left > right;
+        case ComparisonOperator::GREATER_THAN_OR_EQUAL:
+            return left >= right;
+    }
+    throw QueryError{"unknown comparison operator"};
+}
+
+} // namespace
 
 Predicate isNull(std::string column) {
     return NullPredicate{std::move(column), NullOperator::IS_NULL};
@@ -39,60 +61,16 @@ Predicate vectorDistanceLessThan(std::string column, std::vector<float> referenc
         std::move(column), DistanceMetric::EUCLIDEAN, std::move(referenceVector), ComparisonOperator::LESS_THAN, threshold);
 }
 
-// Evaluate an integer comparison using the requested operator.
 bool evaluateIntegerComparison(int64_t left, ComparisonOperator op, int64_t right) {
-    switch (op) {
-        case ComparisonOperator::EQUAL:
-            return left == right;
-        case ComparisonOperator::NOT_EQUAL:
-            return left != right;
-        case ComparisonOperator::LESS_THAN:
-            return left < right;
-        case ComparisonOperator::LESS_THAN_OR_EQUAL:
-            return left <= right;
-        case ComparisonOperator::GREATER_THAN:
-            return left > right;
-        case ComparisonOperator::GREATER_THAN_OR_EQUAL:
-            return left >= right;
-    }
-    throw QueryError{"unknown comparison operator"};
+    return evaluateComparison(left, op, right);
 }
 
 bool evaluateTextComparison(const std::string& left, ComparisonOperator op, const std::string& right) {
-    switch (op) {
-        case ComparisonOperator::EQUAL:
-            return left == right;
-        case ComparisonOperator::NOT_EQUAL:
-            return left != right;
-        case ComparisonOperator::LESS_THAN:
-            return left < right;
-        case ComparisonOperator::LESS_THAN_OR_EQUAL:
-            return left <= right;
-        case ComparisonOperator::GREATER_THAN:
-            return left > right;
-        case ComparisonOperator::GREATER_THAN_OR_EQUAL:
-            return left >= right;
-    }
-    throw QueryError{"unknown comparison operator"};
+    return evaluateComparison(left, op, right);
 }
 
-// Evaluate a floating-point comparison using the requested operator.
 bool evaluateFloatComparison(double left, ComparisonOperator op, double right) {
-    switch (op) {
-        case ComparisonOperator::EQUAL:
-            return left == right;
-        case ComparisonOperator::NOT_EQUAL:
-            return left != right;
-        case ComparisonOperator::LESS_THAN:
-            return left < right;
-        case ComparisonOperator::LESS_THAN_OR_EQUAL:
-            return left <= right;
-        case ComparisonOperator::GREATER_THAN:
-            return left > right;
-        case ComparisonOperator::GREATER_THAN_OR_EQUAL:
-            return left >= right;
-    }
-    throw QueryError{"unknown comparison operator"};
+    return evaluateComparison(left, op, right);
 }
 
 } // namespace vrdb

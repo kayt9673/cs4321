@@ -1,314 +1,215 @@
-# Vector-Relational Database
+# Vector-Relational Database 
 
-A persistent C++20 database for tables that combine relational values and vector
-embeddings. It supports exact filtering, exact nearest-neighbor search, and
-approximate nearest-neighbor search through HNSW indexes.
+**An embedded database written in C++20 that combines relational query processing with vector similarity search.**
 
-Use the C++ API for queries and index management, or the CLI for basic table and
-row operations. Data is stored locally as CSV; no database server is required.
+![C++20](https://img.shields.io/badge/C%2B%2B-20-00599C)
+![CMake](https://img.shields.io/badge/CMake-3.16%2B-064F8C)
+![HNSW](https://img.shields.io/badge/HNSW-hnswlib%200.8.0-6A4192)
 
-## Current capabilities
+CS 5/4321: Practicum in Database Systems, Fall 2026
 
-| Area | Supported today |
-| --- | --- |
-| Tables | Create, list, inspect, and drop tables; persist schemas across restarts |
-| Data types | `INTEGER` (`int64_t`), `TEXT` (`std::string`), and fixed-dimension `VECTOR(n)` (`std::vector<float>`) |
-| Rows | Insert, read, replace, and delete rows using persistent internal `RowId`s |
-| NULL values | Nullable columns, explicit NOT NULL constraints, `isNull`, and `isNotNull` |
-| Filtering | Integer comparisons, text equality/inequality, and vector-distance comparisons, combined with AND |
-| Scan queries | Column projection, offset, and limit; bounded batches and optional parallel filtering that preserves table order |
-| Vector search | Euclidean and cosine distance; exact top-k search and optional HNSW acceleration |
-| Vector indexes | Create, list, and drop indexes; persisted definitions and automatic rebuilding after writes |
-| Joins | Two-table inner joins on INTEGER or TEXT equality, or on cosine distance |
-| SQL (optional) | A Hyrise-parsed subset: SELECT with WHERE/LIMIT/OFFSET, top-k `ORDER BY` a distance, one INNER JOIN, CREATE TABLE, INSERT, DROP TABLE |
-| Tools | CLI, C++ demo, synthetic database generator, query benchmarks, and CTest suite |
+**Team Members:** Yushu He, Alan de Mersseman, Pradhi Pakkerakari, Joshua Soo, Katie Xiao
 
-Tables can contain multiple vector columns with different dimensions. Rows are
-validated against their schemas. A user-defined column named `id` is independent
-of the internal `RowId` returned by inserts.
+## Overview
 
-## Build and test
+The goal of this project is to build a database that supports both traditional relational operations and vector similarity search within the same system. Rather than storing relational data and vector embeddings in separate databases, we allow both to exist within the same table and be queried together.
 
-Requirements: CMake 3.16 or newer and a C++20 compiler with thread support.
-Python 3 is optional for the generator and Python-based tests. hnswlib v0.8.0
-headers are vendored in the repository; builds do not download dependencies.
+We implemented the database from the ground up in C++20, including persistent storage, schema validation, parallel query execution, and vector indexing through HNSW. We also implemented an optional SQL frontend that translates SQL statements into calls to our existing database API.
 
-```sh
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
-cmake --build build --config Debug
-ctest --test-dir build -C Debug --output-on-failure
+The database runs entirely in-process and stores its data locally, so no external database server is required.
+
+## Example query
+
+Suppose we have a table of documents containing their titles, categories, publication years, and vector embeddings. We can retrieve the five most similar documents within a particular category while also restricting their publication year:
+
+```sql
+SELECT title, published
+FROM documents
+WHERE category = 'systems' AND published >= 2024
+ORDER BY COSINE_DISTANCE(embedding, '[0.8,0.1,0.1]')
+LIMIT 5;
 ```
 
-Use Debug when running tests: the suite uses C++ assertions. With a single-config
-generator, executables are under `build/`. With a multi-config generator such as
-Visual Studio, use `build/Debug/` and the `.exe` suffix on Windows.
+This query combines traditional relational filtering with nearest-neighbor search. The example uses a three-dimensional vector for simplicity, but the database supports vectors of arbitrary fixed dimensionality.
 
-The SQL frontend is off by default. `-DVRDB_ENABLE_SQL=ON` downloads the pinned
-Hyrise SQL parser on the first configure and needs Git, Bison >= 3.0, and Flex >=
-2.6; see [Hyrise integration](third_party/hyrise/README.md) for offline builds.
+Currently, queries that combine relational predicates with nearest-neighbor search are executed exactly. When no predicates are specified and a corresponding HNSW index exists, the database can instead perform approximate nearest-neighbor search.
 
-| Build target | Purpose |
-| --- | --- |
-| `vrdb` | Database library to link into C++ applications |
-| `vrdb_cli` | Command-line table and row operations |
-| `vrdb_demo` | Standalone C++ API example |
-| `vrdb_query_benchmark` | Sequential versus parallel scan benchmark |
-| `vrdb_hnsw_benchmark` | Exact versus HNSW top-k benchmark |
-| `vrdb_sql` | Optional SQL frontend, built with `-DVRDB_ENABLE_SQL=ON` |
+## Key features
 
-## CLI quick start
+- **Relational operations:** Typed tables, row insertion, updates, deletion, projection, filtering, NULL handling, and inner joins.
+- **Vector similarity search:** Fixed-dimensional vectors, Euclidean and cosine distance, exact top-k search, and approximate nearest-neighbor search using HNSW.
+- **Parallel query execution:** Tables are processed in bounded batches, with predicate evaluation distributed across a configurable number of worker threads. Results preserve table order.
+- **Persistent storage:** Table schemas, rows, internal row identifiers, and vector index definitions persist across database restarts.
+- **Similarity joins:** In addition to equality joins on integer and text columns, we support joins between vector columns based on a cosine distance threshold.
+- **Multiple interfaces:** The database can be accessed through the native C++ API, CLI, or optional SQL frontend.
 
-The examples below use the single-config executable path. Each command opens the
-same database directory and persists its changes.
+## Architecture
 
-```sh
-./build/vrdb_cli ./example_db init
-./build/vrdb_cli ./example_db create documents title:TEXT 'embedding:VECTOR(3)'
-./build/vrdb_cli ./example_db insert documents 'vector databases' '[0.1,0.2,0.3]'
-./build/vrdb_cli ./example_db list
-./build/vrdb_cli ./example_db describe documents
-./build/vrdb_cli ./example_db select documents
-./build/vrdb_cli ./example_db update documents 1 'updated title' '[0.2,0.1,0.3]'
-./build/vrdb_cli ./example_db select documents --csv
-./build/vrdb_cli ./example_db delete documents 1
+```mermaid
+flowchart LR
+    CPP["C++ application"] --> DB["DatabaseManager"]
+    CLI["CLI"] --> DB
+    CLI -->|"SQL enabled"| SQL["Hyrise parser + SQL adapter"]
+    SQL --> DB
+    SQL --> JOIN["innerJoin"]
+    DB --> CAT["Catalog + schema validation"]
+    DB --> SCAN["Scan workers + QueryExecutor"]
+    DB --> IDX["IndexManager"]
+    DB --> STORE["FileStorageEngine"]
+    CAT --> STORE
+    STORE -->|"bounded Pages"| SCAN
+    IDX -->|"load table cache"| STORE
+    IDX --> HNSW["HnswVectorIndex / hnswlib"]
+    STORE --> FILES[("CSV data + metadata")]
 ```
 
-`insert` prints the allocated `RowId`; use that value for `update` and `delete`
-(the example assumes the first insert into a new table returns `1`). Updates
-replace the entire row, with values supplied in schema order.
+The database is organized around the `DatabaseManager`, which provides the primary interface for interacting with the system and coordinates the underlying storage, catalog, query, and indexing components.
 
-`select` displays rows in a bordered table. `select --csv` exports rows with their
-IDs and NULL bitmap, without table decoration. Schema metadata is stored
-separately and is not included in the export.
+The `QueryExecutor` is responsible for predicate validation, filtering, and projection. During a scan, the `DatabaseManager` distributes batches of rows across worker threads and collects their results in the original table order. This allows us to parallelize query execution while preserving consistent behavior when applying offsets and limits.
 
-Columns allow NULL by default. Append `:NOT_NULL` to disallow it, for example
-`title:TEXT:NOT_NULL`. Supply `'\N'` as a value for NULL; `'\\N'` in a TEXT
-column stores the literal text `\N`. Quote these arguments in PowerShell or a
-POSIX shell. Empty text and the word `NULL` are ordinary text values.
+The SQL frontend is implemented separately from the core database library. Hyrise parses each statement, and `SqlFrontend::translate(sql)` returns a `SqlPlan` without executing it. Translation of an `INSERT` reads the catalog to determine literal types. `run(plan)` executes the translated plan through the database API; `execute(sql)` combines the two as `run(translate(sql))`. Joins use a nested-loop algorithm over the results of two table scans.
 
-The CLI currently exposes `init`, `list`, `describe`, `create`, `insert`, `update`,
-`delete`, and full-table `select`. Rich filtering, nearest-neighbor search,
-table dropping, and index management are available through the C++ API.
-SQL-enabled builds add `vrdb_cli <dir> sql '<statement>' [--csv]`.
+### Vector query execution
 
-## C++ queries and vector search
-
-Link your application to the `vrdb` CMake target and include
-`db/database_manager.hpp`. This example creates a table, filters rows, and
-searches an embedding column:
-
-```cpp
-#include "db/database_manager.hpp"
-
-#include <cstdint>
-#include <string>
-#include <vector>
-
-int main() {
-    using namespace vrdb;
-
-    DatabaseManager db{"./cpp_example_db"};
-    if (!db.hasTable("documents")) {
-        db.createTable("documents", Schema{{
-            Column{"title", DataType::TEXT, 0, false},
-            Column{"year", DataType::INTEGER},
-            Column{"embedding", DataType::VECTOR, 3}
-        }});
-        db.insert("documents", Row{{
-            std::string{"vector databases"}, std::int64_t{2026},
-            std::vector<float>{0.1F, 0.2F, 0.3F}
-        }});
-        db.createVectorIndex({"documents_embedding", "documents", "embedding",
-                              DistanceMetric::COSINE});
-    }
-
-    Query scan{};
-    scan.table = "documents";
-    scan.projection = {"title", "year"};
-    scan.predicates = {
-        integerComparison("year", ComparisonOperator::GREATER_THAN_OR_EQUAL, 2020),
-        vectorDistance("embedding", DistanceMetric::COSINE,
-                       {0.2F, 0.1F, 0.3F}, ComparisonOperator::LESS_THAN, 0.25)
-    };
-    scan.limit = 10;
-    auto matches = db.select(scan);
-
-    NearestNeighborQuery nearest{"documents", "embedding", {0.2F, 0.1F, 0.3F},
-                                 DistanceMetric::COSINE, 10};
-    nearest.projection = {"title"};
-    auto neighbors = db.nearestNeighbors(nearest);
-}
+```mermaid
+flowchart LR
+    Q["Nearest-neighbor query"] --> CHECK{"AUTO, no predicates,<br/>matching index?"}
+    CHECK -->|"Yes"| H["HNSW candidate search"]
+    CHECK -->|"No"| E["Exact scan + top-k heap"]
+    H --> R["Rank by distance, then RowId"]
+    E --> R
 ```
 
-### Exact scans
+We support two approaches to nearest-neighbor search: an exact scan using a top-*k* heap and approximate search using HNSW.
 
-`select` returns a `QueryResult` containing a schema, rows, and positionally
-aligned `rowIds`. Empty projection selects all columns. Predicates use AND;
-offset and limit apply to matching rows in table order. Use
-`db.select(scan, QueryExecutionOptions{1})` for sequential execution, or the
-default options for a hardware-based worker count.
+The database automatically selects between these approaches based on the query and the availability of a matching index. If the query contains relational predicates, or if no suitable index exists, we fall back to an exact scan.
 
-Use `nullCell()` to construct NULL values. Typed comparisons against NULL,
-including inequality and vector-distance comparisons, do not match. Explicit
-`isNull("column")` and `isNotNull("column")` predicates work on every type.
+Vector indexes are defined over a specific table, column, and distance metric. They can be created through `DatabaseManager::createVectorIndex`, but are not currently exposed through SQL.
 
-### Nearest-neighbor search
+We persist index definitions rather than the HNSW graphs themselves. Graphs are constructed lazily when first queried. Any subsequent modification to the underlying table invalidates its graphs and row cache, which are rebuilt on the next eligible query.
 
-`nearestNeighbors` returns up to `k` rows ordered by ascending distance, with
-RowId used to break ties among retrieved candidates. Its result contains:
+The default HNSW parameters are:
+| Parameter        | Default |
+| ---------------- | ------: |
+| `M`              |      16 |
+| `efConstruction` |     200 |
+| `efSearch`       |      50 |
+| Random seed      |     100 |
 
-- `result`: the projected `QueryResult`, including RowIds.
-- `distances`: positionally aligned `double` distances in the selected metric.
-- `method`: `NearestNeighborMethod::EXACT` or `NearestNeighborMethod::HNSW`.
+Both search methods rank their results by distance, using the internal RowId to break ties. For HNSW, this ordering applies only to the retrieved candidates. Exact search can be explicitly requested through `NearestNeighborMode::EXACT`.
 
-| Query configuration | Execution |
-| --- | --- |
-| `AUTO`, no predicates, matching index | Approximate HNSW search |
-| `AUTO`, no matching index | Exact top-k scan |
-| Any predicates | Exact top-k scan over matching rows |
-| `NearestNeighborMode::EXACT` | Exact top-k scan |
+### Storage model
 
-Set `nearest.mode = NearestNeighborMode::EXACT` to force exact results. Add
-existing predicates to `nearest.predicates` to search only matching rows. NULL
-vectors are skipped. Search vectors require finite coordinates and matching
-dimensions; cosine distance also requires nonzero vectors.
-
-Index names are database-unique. Each `(table, column, metric)` can have one
-index; use `listVectorIndexes()` and `dropVectorIndex(name)` to manage them.
-Definitions persist across restarts. Graphs build on first use and rebuild on
-the next eligible search after a write. HNSW does not accelerate `select`.
-
-See the [HNSW guide](docs/hnsw.md) for tuning, validation, index lifecycle, and
-recall tests.
-
-### Joins
-
-`innerJoin` in `query/join.hpp` takes two `QueryResult` values, usually two
-full-table `select` calls that include the key columns, and returns
-`JoinMatch` indexes into their rows in left-row, then right-row order.
-
-```cpp
-auto sameTopic = innerJoin(left, right, EqualJoin{"topic", "topic"});
-auto similar = innerJoin(left, right, CosineWithin{"embedding", "embedding", 0.2});
-```
-
-Equality compares two INTEGER or two TEXT columns. `CosineWithin` requires vector
-columns of equal dimension and reports each matched pair's distance. NULL keys
-never match. The join is a nested loop and does not use vector indexes.
-
-## Optional SQL frontend
-
-`SqlFrontend::execute` parses one statement with Hyrise, translates the supported
-subset into the existing API inputs, and calls `DatabaseManager`. `translate`
-returns those inputs as an `SqlPlan` without running them, and `run` executes a
-plan. The core library does not depend on Hyrise. `VECTOR(n)` is a small grammar
-patch, not text substitution.
-
-```sh
-./build/vrdb_cli ./sql_demo sql 'CREATE TABLE fruits (name TEXT, price INTEGER, taste VECTOR(2));'
-./build/vrdb_cli ./sql_demo sql "INSERT INTO fruits VALUES ('Mango', 4, '[1,0]');"
-./build/vrdb_cli ./sql_demo sql \
-  "SELECT name FROM fruits WHERE price < 5 AND L2_DISTANCE(taste, '[1,0]') < 0.5;"
-./build/vrdb_cli ./sql_demo sql \
-  "SELECT name FROM fruits ORDER BY L2_DISTANCE(taste, '[1,0]') LIMIT 2;"
-```
-
-- `SELECT *` or named columns from one table, with AND-combined integer/text
-  comparisons, `IS [NOT] NULL`, `L2_DISTANCE`/`COSINE_DISTANCE(column, '[...]')`
-  compared with a threshold, `LIMIT`, and `OFFSET`.
-- `ORDER BY L2_DISTANCE|COSINE_DISTANCE(column, '[...]') LIMIT k`, optionally
-  after WHERE, becomes a `nearestNeighbors` call that returns the top k rows and
-  their distances. Without WHERE, an existing vector index is used automatically.
-- One `INNER JOIN ... ON` with `table.column` projections, on equality or
-  `COSINE_DISTANCE(a.col, b.col) <= threshold`.
-- `CREATE TABLE` with INT/INTEGER/BIGINT, TEXT, VECTOR(n), and NULL/NOT NULL;
-  single-row `INSERT ... VALUES`; plain `DROP TABLE`.
-
-Everything else, such as OR, ORDER BY anything but a distance, aggregates like
-COUNT, GROUP BY, subqueries, UPDATE, DELETE, and CREATE INDEX, is rejected before
-any mutation. Vector indexes are created through the C++ API. Keywords
-are case-insensitive; double-quote keyword identifiers such as `"year"`.
-
-## Storage and architecture
+We use a file-based storage engine with CSV as the underlying storage format. Each database is represented by a directory with the following structure:
 
 ```text
-my_database/
-|-- catalogs/
-|   `-- documents.csv       # Table schema
-|-- tables/
-|   |-- documents.csv       # Rows, internal IDs, and NULL bitmap
-|   `-- documents.nextid    # Persistent RowId allocation counter
-`-- indexes/               # Created when an index is defined
-    `-- documents_embedding.csv
+database/
+├── catalogs/
+│   └── <table>.csv
+├── tables/
+│   ├── <table>.csv
+│   └── <table>.nextid
+└── indexes/
+    └── <name>.csv
 ```
 
-Catalog files determine which tables exist. Row-oriented CSV preserves text
-containing commas, quotes, and newlines, and round-trips float vector values.
-The ID counter prevents ID reuse after deletion. Only index definitions are
-stored on disk; HNSW graphs and row caches are held in memory.
+The catalog stores table schemas, while the table files store the actual rows. Each row is assigned an internal 64-bit RowId that persists across restarts and is never reused after deletion.
 
-| Component | Responsibility |
-| --- | --- |
-| `DatabaseManager` | Public table, row, query, and index APIs |
-| `Catalog` and logical types | Table metadata and schema/row validation |
-| `FileStorageEngine` | Filesystem operations, row mutations, and table cursors |
-| `CsvFormat` and `IndexFormat` | Stream encoding for data and metadata |
-| `Page` and `QueryExecutor` | Bounded row batches, predicate evaluation, and projection |
-| `IndexManager` and `VectorIndex` | Index lifecycle, shared row caches, and an interchangeable HNSW adapter |
-| `innerJoin` | Nested-loop equality and cosine joins over two query results |
-| `SqlFrontend` (optional) | Hyrise parsing, translation of the supported subset, and public API calls |
+Our CSV implementation supports quoted text, embedded newlines, and round-trip floating-point precision. A separate `NULL` bitmap allows us to distinguish NULL values from empty strings.
 
-API failures use `DatabaseError` and its `SchemaError`, `StorageError`, and
-`QueryError` subclasses. Table, column, and index names are case-sensitive;
-table and index names must be valid identifiers containing letters, digits, and
-underscores, with no leading digit.
+Vector index definitions are stored on disk, while the HNSW graphs and shared row caches are maintained in memory.
 
-## Benchmarks and sample data
+## Getting Started
 
-Use an optimized build for timing:
+### Requirements
+
+- CMake 3.16 or later
+- A C++20 compiler with thread support
+- Python 3 for synthetic data generation and Python integration tests (optional for the core build)
+- Git, Bison 3.0+, Flex 2.6+, and their required runtime tools (including `m4`) for SQL-enabled builds
+
+The core database uses vendored hnswlib headers and does not require any external downloads.
+
+Enabling SQL requires downloading a pinned revision of the Hyrise SQL parser during the initial CMake configuration. We apply local grammar and lexer modifications to support the `VECTOR(n)` data type.
+
+For offline SQL builds, specify a local, unmodified copy of the pinned parser using `-DFETCHCONTENT_SOURCE_DIR_HYRISE=/path/to/unmodified/sql-parser`. The required revision is specified in [cmake/HyriseSqlParser.cmake](cmake/HyriseSqlParser.cmake).
+
+### Building the Database
 
 ```sh
-cmake -S . -B build-release -DCMAKE_BUILD_TYPE=Release
-cmake --build build-release --config Release
-./build-release/vrdb_query_benchmark 30000 256 3 8
-./build-release/vrdb_hnsw_benchmark 10000 16 100 50
+cmake -S . -B build/core -DCMAKE_BUILD_TYPE=Debug
+cmake --build build/core --config Debug --parallel
+ctest --test-dir build/core -C Debug --output-on-failure
 ```
 
-For multi-config generators, use `build-release/Release/`. The scan benchmark
-compares sequential and parallel filtering. The HNSW benchmark reports cold
-build time plus the first query, warm search latency, exact scan latency,
-recall@10, and resident memory where supported. Timing results depend on the
-machine and dataset.
+Use a Debug build when running tests, as the C++ test suite relies on assertions.
 
-Generate a separate synthetic database with Python:
+### Using the CLI
+
+The following example creates a table containing relational columns and a three-dimensional vector column, inserts a row, and retrieves the contents of the table.
+
+Use a new database directory when running this example.
 
 ```sh
-python scripts/generate_database.py 0.01 --output ./data/sample
+./build/core/vrdb_cli ./data/quickstart create documents title:TEXT category:TEXT published:INTEGER 'embedding:VECTOR(3)'
+
+./build/core/vrdb_cli ./data/quickstart insert documents 'Vector search' systems 2026 '[0.8,0.1,0.1]'
+
+./build/core/vrdb_cli ./data/quickstart select documents
 ```
 
-The size is in decimal GB and applies to the table CSV. The generator refuses
-to overwrite an existing destination. Its repeated embeddings make it useful
-for storage and scan workloads; use the HNSW benchmark for similarity testing.
+The CLI also supports `init`, `list`, `describe`, `update`, `delete`, and `select --csv`.
 
-## Current limitations
+Updates and deletions use the internal RowId returned when inserting a row. Updates replace the entire row, with values specified in schema order. Columns are nullable by default; append `:NOT_NULL` to a column definition to require a value, or pass `'\N'` to represent NULL.
 
-- SQL covers only the subset above. No interactive REPL, outer joins,
-  aggregation, schema alteration, relational indexes, or general-purpose sorting API.
-- No transactions or write-ahead log. Updates and deletes rewrite the table
-  CSV; inserts also read the existing table. CSV storage favors inspectability
-  over write throughput and random access.
-- HNSW search is approximate. Filtered nearest-neighbor queries currently use
-  exact scans, and writes invalidate graphs rather than updating them incrementally.
-- Indexed tables must fit in memory: indexes share a full-row cache per table,
-  and each built graph also stores its vectors and links. There is no cache eviction.
-- Database operations must be externally serialized. Internal parallel scan
-  workers do not provide concurrency control for simultaneous API calls,
-  database owners, or external file edits.
+For more advanced operations, including filtering, vector search, and index management, C++ applications can link directly against the `vrdb` library and include `db/database_manager.hpp`. Join operations are available through `query/join.hpp`.
 
-## Further documentation
+The commands above assume a single-config CMake generator. For multi-config generators such as Visual Studio, executables are located under `build/core/Debug/` or `build/sql/Debug/`, with the `.exe` extension on Windows.
 
-- [Storage format](docs/storage-format.md): CSV layouts, NULL encoding, and legacy compatibility.
-- [HNSW guide](docs/hnsw.md): vector-search behavior, tuning, persistence, and benchmarks.
-- [High-level proposal](docs/high-level-proposal.md): original project goals and future direction.
-- [Milestone 1 proposal](docs/milestone1-design-proposal.md): initial module and API design.
-- [Roadmap](docs/roadmap.md): project checklist; some status entries predate current capabilities.
+### Building with SQL Support
+
+SQL support is optional and can be enabled through CMake:
+
+```sh
+cmake -S . -B build/sql -DCMAKE_BUILD_TYPE=Debug -DVRDB_ENABLE_SQL=ON
+cmake --build build/sql --config Debug --parallel
+ctest --test-dir build/sql -C Debug --output-on-failure
+```
+
+We can now execute a SQL query against the table created in the previous example:
+
+```sh
+./build/sql/vrdb_cli ./data/quickstart sql \
+  "SELECT title, published FROM documents WHERE category = 'systems' AND published >= 2024 ORDER BY COSINE_DISTANCE(embedding, '[0.8,0.1,0.1]') LIMIT 5;"
+```
+
+Our SQL frontend currently supports a subset of SQL, including:
+
+- `CREATE TABLE`, single-row `INSERT INTO ... VALUES`, and `DROP TABLE`.
+- `SELECT` with column projection, AND-combined predicates, NULL tests, `LIMIT`, and `OFFSET`.
+- Vector distance comparisons and nearest-neighbor queries using `ORDER BY` with a distance function and a top-k limit.
+- Inner joins using qualified column projections, with integer/text equality or a cosine-distance threshold as the join condition.
+
+The SQL frontend is intended to expose the functionality of our existing database engine rather than implement the entirety of SQL. Statements outside the supported subset are rejected.
+
+## Repository Structure
+
+```text
+include/       Public C++ interfaces and data types
+src/           Core database implementation, CLI, and SQL frontend
+cmake/         Hyrise SQL parser integration
+third_party/   External dependencies, patches, and licenses
+tests/         Unit tests, integration tests, and HNSW recall tests
+benchmarks/    Parallel query and nearest-neighbor benchmarks
+scripts/       Synthetic database generation
+```
+
+## Limitations
+
+The primary focus of this project is integrating relational query processing and vector similarity search into a single database engine. As a result, there are several limitations in the current implementation:
+
+- **Storage:** CSV storage simplifies persistence and makes the underlying data easy to inspect, but updates and deletions require rewriting the table. Insertions also require reading existing rows before appending. We do not currently implement transactions, write-ahead logging, or power-loss recovery.
+- **Concurrency:** Although we parallelize individual scan queries, the database does not provide concurrency control between independent callers. Database operations must be externally serialized.
+- **Vector indexing:** HNSW graphs and their associated row caches must fit in memory. We do not currently support incremental index maintenance or cache eviction.
+- **Query processing:** We do not implement relational indexes, a query optimizer, aggregation, outer joins, or general-purpose sorting.
+- **SQL:** The SQL frontend supports a limited subset of the language. Operations such as `OR`, subqueries, `UPDATE`, and `DELETE` are not currently supported through SQL, although row updates and deletions are available through the CLI and C++ API.
