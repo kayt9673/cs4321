@@ -1,5 +1,8 @@
 #include "db/database_manager.hpp"
 #include "storage/serialization.hpp"
+#ifdef VRDB_ENABLE_SQL
+#include "sql/frontend.hpp"
+#endif
 
 #include <algorithm>
 #include <cctype>
@@ -7,8 +10,10 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cwchar>
+#include <iomanip>
 #include <iostream>
 #include <limits>
+#include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
@@ -36,6 +41,9 @@ void printUsage(std::ostream& output) {
         << "Column types: INTEGER, TEXT, VECTOR(n); append :NOT_NULL to disallow NULL\n"
         << "NULL cells: \\N; escape leading TEXT backslashes with an extra backslash\n"
         << "Vector cells: [0.1,0.2,0.3]\n";
+#ifdef VRDB_ENABLE_SQL
+    output << "SQL: vrdb_cli <database-directory> sql <statement> [--csv]\n";
+#endif
 }
 
 // Convert a string to uppercase for case-insensitive type parsing.
@@ -294,32 +302,24 @@ void printSchema(const vrdb::Schema& schema) {
     printTable({"column", "type", "nullable"}, rows);
 }
 
-// Print result cells as CSV or an aligned table.
-void printQueryResult(const vrdb::QueryResult& result, bool csv) {
-    std::vector<std::string> header{"row_id"};
-    header.reserve(result.schema.size() + 1);
-    for (const auto& column : result.schema.columns()) {
-        header.push_back(column.name);
-    }
-    if (csv) header.insert(header.begin() + 1, "__vrdb_null_bitmap");
-    std::vector<std::vector<std::string>> rows{};
-    rows.reserve(result.rows.size());
-    for (std::size_t index{0}; index < result.rows.size(); ++index) {
-        auto fields{vrdb::serializeRowForCsv(result.rows[index])};
-        if (csv) {
-            fields.insert(fields.begin(), vrdb::serializeNullBitmap(result.rows[index]));
-        } else {
-            for (std::size_t cellIndex{0}; cellIndex < result.rows[index].size(); ++cellIndex) {
-                const auto& cell{result.rows[index].cell(cellIndex)};
-                if (vrdb::isNullCell(cell)) fields[cellIndex] = "NULL";
-                else if (const auto* text = std::get_if<std::string>(&cell); text && *text == "NULL") {
-                    fields[cellIndex] = "\"NULL\"";
-                }
-            }
+std::vector<std::string> resultFields(const vrdb::Row& row, bool csv) {
+    auto fields{vrdb::serializeRowForCsv(row)};
+    if (csv) {
+        fields.insert(fields.begin(), vrdb::serializeNullBitmap(row));
+    } else {
+        for (std::size_t index{0}; index < row.size(); ++index) {
+            const auto& cell{row.cell(index)};
+            if (vrdb::isNullCell(cell)) fields[index] = "NULL";
+            else if (const auto* text = std::get_if<std::string>(&cell); text && *text == "NULL")
+                fields[index] = "\"NULL\"";
         }
-        fields.insert(fields.begin(), std::to_string(result.rowIds[index]));
-        rows.push_back(std::move(fields));
     }
+    return fields;
+}
+
+// Print result cells as CSV or an aligned table.
+void printResultTable(const std::vector<std::string>& header,
+                      const std::vector<std::vector<std::string>>& rows, bool csv) {
     if (csv) {
         vrdb::writeCsvRecord(std::cout, header);
         for (const auto& row : rows) vrdb::writeCsvRecord(std::cout, row);
@@ -327,6 +327,52 @@ void printQueryResult(const vrdb::QueryResult& result, bool csv) {
         printTable(header, rows);
     }
 }
+
+// CSV keeps every digit of a distance; the terminal table stays readable.
+std::string formatDistance(double value, bool csv) {
+    std::ostringstream text;
+    if (csv) text << std::setprecision(std::numeric_limits<double>::max_digits10);
+    text << value;
+    return text.str();
+}
+
+void printQueryResult(const vrdb::QueryResult& result, bool csv,
+                      const std::vector<double>* distances = nullptr) {
+    std::vector<std::string> header{"row_id"};
+    if (csv) header.push_back("__vrdb_null_bitmap");
+    for (const auto& column : result.schema.columns())
+        header.push_back(column.name);
+    if (distances) header.push_back("distance");
+    std::vector<std::vector<std::string>> rows{};
+    rows.reserve(result.rows.size());
+    for (std::size_t index{0}; index < result.rows.size(); ++index) {
+        auto fields{resultFields(result.rows[index], csv)};
+        fields.insert(fields.begin(), std::to_string(result.rowIds[index]));
+        if (distances) fields.push_back(formatDistance((*distances)[index], csv));
+        rows.push_back(std::move(fields));
+    }
+    printResultTable(header, rows, csv);
+}
+
+#ifdef VRDB_ENABLE_SQL
+void printJoinResult(const vrdb::SqlJoinResult& result, bool csv) {
+    std::vector<std::string> header{"left_row_id", "right_row_id"};
+    if (csv) header.push_back("__vrdb_null_bitmap");
+    for (const auto& column : result.columns)
+        header.push_back(column.name);
+    if (result.hasDistance) header.push_back("cosine_distance");
+
+    std::vector<std::vector<std::string>> rows;
+    rows.reserve(result.rows.size());
+    for (const auto& row : result.rows) {
+        auto fields{resultFields(row.row, csv)};
+        fields.insert(fields.begin(), {std::to_string(row.leftRowId), std::to_string(row.rightRowId)});
+        if (row.distance) fields.push_back(formatDistance(*row.distance, csv));
+        rows.push_back(std::move(fields));
+    }
+    printResultTable(header, rows, csv);
+}
+#endif
 
 } // namespace
 
@@ -342,6 +388,27 @@ int main(int argc, char** argv) {
         const std::string databasePath{argv[1]};
         const std::string command{argv[2]};
         vrdb::DatabaseManager database{databasePath};
+
+#ifdef VRDB_ENABLE_SQL
+        if (command == "sql") {
+            if (argc != 4 && !(argc == 5 && std::string(argv[4]) == "--csv")) {
+                throw std::invalid_argument{"sql requires one quoted statement and optional --csv"};
+            }
+            const auto result{vrdb::SqlFrontend{database}.execute(argv[3])};
+            if (const auto* rows = std::get_if<vrdb::QueryResult>(&result)) {
+                printQueryResult(*rows, argc == 5);
+            } else if (const auto* nearest = std::get_if<vrdb::NearestNeighborResult>(&result)) {
+                printQueryResult(nearest->result, argc == 5, &nearest->distances);
+            } else if (const auto* joined = std::get_if<vrdb::SqlJoinResult>(&result)) {
+                printJoinResult(*joined, argc == 5);
+            } else {
+                const auto& done{std::get<vrdb::SqlCommandResult>(result)};
+                printSuccess(done.command + " completed for " + done.table +
+                    (done.insertedRowId ? "; RowId " + std::to_string(*done.insertedRowId) : ""));
+            }
+            return 0;
+        }
+#endif
 
         if (command == "init") {
             if (argc != 3) {

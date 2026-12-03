@@ -30,6 +30,7 @@ add_library(vrdb
     src/storage/file_storage_engine.cpp
     src/query/executor.cpp
     src/query/nearest_neighbor.cpp
+    src/query/join.cpp
     src/vector/distance.cpp
     src/vector/index.cpp
 )
@@ -46,6 +47,17 @@ target_link_libraries(vrdb_demo PRIVATE vrdb)
 
 add_executable(vrdb_cli src/cli.cpp)
 target_link_libraries(vrdb_cli PRIVATE vrdb)
+
+option(VRDB_ENABLE_SQL "Build the optional Hyrise SQL frontend" OFF)
+if(VRDB_ENABLE_SQL)
+    include(cmake/HyriseSqlParser.cmake)
+    add_library(vrdb_sql src/sql/frontend.cpp src/sql/translate.cpp src/sql/ast.cpp)
+    target_link_libraries(vrdb_sql PUBLIC vrdb PRIVATE hyrise_sql_parser)
+    target_link_libraries(vrdb_cli PRIVATE vrdb_sql)
+    target_compile_definitions(vrdb_cli PRIVATE VRDB_ENABLE_SQL)
+    add_executable(vrdb_sql_trace tools/sql_trace.cpp)
+    target_link_libraries(vrdb_sql_trace PRIVATE vrdb_sql)
+endif()
 
 add_executable(vrdb_query_benchmark benchmarks/query_benchmark.cpp)
 target_link_libraries(vrdb_query_benchmark PRIVATE vrdb)
@@ -65,12 +77,24 @@ foreach(test_name vector_index nearest_neighbor hnsw_recall)
 endforeach()
 set_tests_properties(hnsw_recall PROPERTIES TIMEOUT 300)
 
+if(VRDB_ENABLE_SQL)
+    add_executable(test_sql tests/test_sql.cpp)
+    target_link_libraries(test_sql PRIVATE vrdb_sql)
+    add_test(NAME sql COMMAND test_sql "${CMAKE_CURRENT_BINARY_DIR}/sql_test_database")
+endif()
+
 add_executable(test_null tests/test_null.cpp)
 target_link_libraries(test_null PRIVATE vrdb)
 add_test(NAME null COMMAND test_null)
 
 find_package(Python3 QUIET COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)
+    if(VRDB_ENABLE_SQL)
+        add_test(NAME sql_cli COMMAND ${Python3_EXECUTABLE}
+            ${PROJECT_SOURCE_DIR}/tests/test_sql_cli.py
+            $<TARGET_FILE:vrdb_cli> $<TARGET_FILE:vrdb_sql_trace>)
+        set_tests_properties(sql_cli PROPERTIES TIMEOUT 60)
+    endif()
     add_test(
         NAME null_cli
         COMMAND ${Python3_EXECUTABLE}
@@ -104,6 +128,10 @@ add_test(NAME database_ownership COMMAND test_database_ownership)
 add_executable(test_predicates tests/test_predicates.cpp)
 target_link_libraries(test_predicates PRIVATE vrdb)
 add_test(NAME predicates COMMAND test_predicates)
+
+add_executable(test_join tests/test_join.cpp)
+target_link_libraries(test_join PRIVATE vrdb)
+add_test(NAME join COMMAND test_join)
 
 add_executable(test_varied_tables tests/test_varied_tables.cpp)
 target_link_libraries(test_varied_tables PRIVATE vrdb)

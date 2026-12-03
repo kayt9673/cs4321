@@ -1,0 +1,83 @@
+diff --git a/src/sql/ColumnType.h b/src/sql/ColumnType.h
+index 127f84b..74f35c5 100644
+--- a/src/sql/ColumnType.h
++++ b/src/sql/ColumnType.h
+@@ -22,6 +22,7 @@ enum class DataType {
+   TEXT,
+   TIME,
+   VARCHAR,
++  VECTOR,
+ };
+ 
+ // Represents the type of a column, e.g., FLOAT or VARCHAR(10)
+diff --git a/src/sql/statements.cpp b/src/sql/statements.cpp
+index 69cfc70..089c027 100644
+--- a/src/sql/statements.cpp
++++ b/src/sql/statements.cpp
+@@ -48,6 +48,9 @@ std::ostream& operator<<(std::ostream& stream, const ColumnType& column_type) {
+     case DataType::VARCHAR:
+       stream << "VARCHAR(" << column_type.length << ")";
+       break;
++    case DataType::VECTOR:
++      stream << "VECTOR(" << column_type.length << ")";
++      break;
+     case DataType::DECIMAL:
+       stream << "DECIMAL";
+       break;
+diff --git a/src/parser/bison_parser.y b/src/parser/bison_parser.y
+index 053b78a..26760df 100644
+--- a/src/parser/bison_parser.y
++++ b/src/parser/bison_parser.y
+@@ -213,6 +213,7 @@
+ %token <sval> IDENTIFIER STRING
+ %token <fval> FLOATVAL
+ %token <ival> INTVAL
++%token VECTOR INVALID_TOKEN
+ 
+ /* SQL Keywords */
+ %token DEALLOCATE PARAMETERS INTERSECT TEMPORARY TIMESTAMP
+@@ -711,6 +712,7 @@ column_def : IDENTIFIER column_type opt_column_constraints {
+ };
+ 
+ column_type : BIGINT { $$ = ColumnType{DataType::BIGINT}; }
++| VECTOR '(' INTVAL ')' { $$ = ColumnType{DataType::VECTOR, $3}; }
+ | BOOLEAN { $$ = ColumnType{DataType::BOOLEAN}; }
+ | CHAR '(' INTVAL ')' { $$ = ColumnType{DataType::CHAR, $3}; }
+ | CHARACTER_VARYING '(' INTVAL ')' { $$ = ColumnType{DataType::VARCHAR, $3}; }
+diff --git a/src/parser/flex_lexer.l b/src/parser/flex_lexer.l
+index f4cd348..78413ca 100644
+--- a/src/parser/flex_lexer.l
++++ b/src/parser/flex_lexer.l
+@@ -219,6 +219,7 @@ UPDATE      TOKEN(UPDATE)
+ USING       TOKEN(USING)
+ VALUES      TOKEN(VALUES)
+ VARCHAR     TOKEN(VARCHAR)
++VECTOR      TOKEN(VECTOR)
+ VIEW        TOKEN(VIEW)
+ VIRTUAL     TOKEN(VIRTUAL)
+ WHEN        TOKEN(WHEN)
+@@ -258,10 +259,9 @@ CHARACTER[ \t\n]+VARYING TOKEN(CHARACTER_VARYING)
+ 
+ [0-9]+ {
+   errno = 0;
+-  yylval->ival = strtoll(yytext, nullptr, 0);
++  yylval->ival = strtoll(yytext, nullptr, 10);
+   if (errno) {
+-    return fprintf(stderr, "[SQL-Lexer-Error] Integer cannot be parsed - is it out of range?");
+-    return 0;
++    return SQL_INVALID_TOKEN;
+   }
+   return SQL_INTVAL;
+ }
+@@ -281,9 +281,9 @@ CHARACTER[ \t\n]+VARYING TOKEN(CHARACTER_VARYING)
+ <singlequotedstring>\'\'    { strbuf << '\''; }
+ <singlequotedstring>[^']*   { strbuf << yytext; }
+ <singlequotedstring>\'      { BEGIN 0; yylval->sval = strdup(strbuf.str().c_str()); return SQL_STRING; }
+-<singlequotedstring><<EOF>> { fprintf(stderr, "[SQL-Lexer-Error] Unterminated string\n"); return 0; }
++<singlequotedstring><<EOF>> { BEGIN 0; return SQL_INVALID_TOKEN; }
+ 
+-. { fprintf(stderr, "[SQL-Lexer-Error] Unknown Character: %c\n", yytext[0]); return 0; }
++. { return SQL_INVALID_TOKEN; }
+ 
+ %%
+ /***************************

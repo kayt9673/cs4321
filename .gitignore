@@ -20,6 +20,8 @@ data/
 *.vrdb
 .vs/
 .vscode/
+__pycache__/
+*.pyc
 
 *example*/
 *demo*/
